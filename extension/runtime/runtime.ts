@@ -42,7 +42,8 @@ import {
 } from "./acp/antigravity.ts";
 import { AntigravityAcpConnection, type AntigravityConnectionOptions } from "./acp/connection.ts";
 import { abortError, AntigravityAcpError, errorMessage } from "./acp/errors.ts";
-import { parseUsageQuota, quotaExhaustion, type AntigravityQuotaSnapshot } from "../usage-accounting.ts";
+import { formatResetIn, parseUsageQuota, quotaExhaustion, quotaRefusal, type AntigravityQuotaSnapshot } from "../usage-accounting.ts";
+import { parseThoughtRoute } from "../model-catalog.ts";
 import { AcpSessionStore } from "../session-store.ts";
 import { sessionModels, sessionModes, type AcpModelInfo, type AcpNewSessionResponse, type SessionState } from "./acp/session-state.ts";
 import {
@@ -1169,7 +1170,7 @@ export class AntigravityRuntime {
                     const seedEvidence = seedCapture
                       ? [seedCapture.terminal, seedCapture.apiDetail, seedCapture.refusedDetail].filter(Boolean).join("\n")
                       : "";
-                    const seedQuota = quotaExhaustion(seedEvidence ? `${guard.text}\n${seedEvidence}` : guard.text);
+                    const seedQuota = quotaExhaustion(seedEvidence ? `${guard.text}\n${seedEvidence}` : guard.text) ?? quotaRefusal(seedCapture);
                     if (seedQuota) await this.ompThrowQuota(binding, seedQuota);
                     if (seedCapture && (seedCapture.terminal !== undefined || seedCapture.refusedDetail !== undefined || guard.text.trim() !== "OK")) {
                       throw captureFailure(seedCapture, writer.failureContext);
@@ -1212,7 +1213,7 @@ export class AntigravityRuntime {
 			const noticeEvidence = noticeCapture
 				? [noticeCapture.terminal, noticeCapture.apiDetail, noticeCapture.refusedDetail].filter(Boolean).join("\n")
 				: "";
-			const quota = response.stopReason === "cancelled" ? undefined : quotaExhaustion(noticeEvidence ? `${turnText}\n${noticeEvidence}` : turnText);
+			const quota = response.stopReason === "cancelled" ? undefined : quotaExhaustion(noticeEvidence ? `${turnText}\n${noticeEvidence}` : turnText) ?? quotaRefusal(noticeCapture);
 			if (quota) await this.ompThrowQuota(binding, quota);
 			// agy reports its own failures as dropped notice lines; an empty turn
 			// with captured failure evidence is a failed turn, not model silence.
@@ -1416,7 +1417,7 @@ export class AntigravityRuntime {
 			const shadowEvidence = shadowNoticeCapture
 				? [shadowNoticeCapture.terminal, shadowNoticeCapture.apiDetail, shadowNoticeCapture.refusedDetail].filter(Boolean).join("\n")
 				: "";
-			const quota = response.stopReason === "cancelled" ? undefined : quotaExhaustion(shadowEvidence ? `${turnText}\n${shadowEvidence}` : turnText);
+			const quota = response.stopReason === "cancelled" ? undefined : quotaExhaustion(shadowEvidence ? `${turnText}\n${shadowEvidence}` : turnText) ?? quotaRefusal(shadowNoticeCapture);
 			if (quota) await this.ompThrowQuota(binding, quota);
 			if (shadowNoticeCapture && response.stopReason !== "cancelled" && activeWriter.message.content.length === 0) {
 				throw captureFailure(shadowNoticeCapture, activeWriter.failureContext);
@@ -1501,7 +1502,7 @@ export class AntigravityRuntime {
 					const shadowEvidence = shadowCapture
 						? [shadowCapture.terminal, shadowCapture.apiDetail, shadowCapture.refusedDetail].filter(Boolean).join("\n")
 						: "";
-					const quota = quotaExhaustion(shadowEvidence ? `${guard.text}\n${shadowEvidence}` : guard.text);
+					const quota = quotaExhaustion(shadowEvidence ? `${guard.text}\n${shadowEvidence}` : guard.text) ?? quotaRefusal(shadowCapture);
 					if (quota) await this.ompThrowQuota(binding, quota);
 					if (shadowCapture && (shadowCapture.terminal !== undefined || shadowCapture.refusedDetail !== undefined || guard.text.trim() !== "OK")) {
 						throw captureFailure(shadowCapture, savedWriter?.failureContext);
@@ -1529,7 +1530,9 @@ export class AntigravityRuntime {
 
 	private async ompThrowQuota(binding: Binding, quota: { resetAt?: string }): Promise<never> {
 		if (binding.permission || binding.pendingTools.size > 0) await this.invalidateBinding(binding);
-		throw new AntigravityAcpError("quota", `Antigravity quota exceeded for ${binding.modelId}.${quota.resetAt ? ` Resets at ${quota.resetAt}.` : ""}`);
+		const left = quota.resetAt ? Date.parse(quota.resetAt) - Date.now() : 0;
+		const reset = !quota.resetAt ? "" : left > 0 ? ` Resets in ${formatResetIn(left)} (${quota.resetAt}).` : ` Resets at ${quota.resetAt}.`;
+		throw new AntigravityAcpError("quota", `Antigravity quota exceeded for ${parseThoughtRoute(binding.modelId)?.modelId ?? binding.modelId}.${reset}`);
 	}
 
 	private async awaitContinuation(binding: Binding, signal?: AbortSignal): Promise<void> {

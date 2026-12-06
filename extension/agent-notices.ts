@@ -19,6 +19,7 @@ const NETWORK_LINE = "⚠ There was a network issue connecting to the server, pl
 const CREDITS_LINE = "⚠ Your AI credits balance is too low to continue.";
 const INVALID_LINE = "⚠ Model produced invalid output.";
 const INTERRUPT_LINE = "⚠ The stream was interrupted. Please continue the task you were working on.";
+const QUOTA_HEAD = "⚠ Individual quota reached.";
 const API_HEAD = "⚠ API error (attempt ";
 const EXHAUSTED_HEAD = "⚠ RESOURCE_EXHAUSTED (code ";
 const API_FULL = /^⚠ API error \(attempt \d+\): /;
@@ -54,7 +55,7 @@ export function classifyOutputLimitNotice(raw: string): NoticeVerdict {
 // A 429 RESOURCE_EXHAUSTED detail is a quota refusal, not a retry.
 export function isRefused429(detail: string | undefined): boolean {
   const text = String(detail ?? "");
-  return /code 429\b/i.test(text) && /resource has been exhausted/i.test(text);
+  return /code 429\b/i.test(text) && /resource has been exhausted|quota reached/i.test(text);
 }
 
 // Failure evidence the connection reads once the stream has ended: the first
@@ -247,6 +248,7 @@ export class AgentNoticeFilter {
     if (complete && (line.trimEnd() === NETWORK_LINE || line.trimEnd() === CREDITS_LINE)) return "terminal";
     if (!complete && (couldBecome(line, NETWORK_LINE) || couldBecome(line, CREDITS_LINE))) return "hold";
     if (line.startsWith("⚠")) {
+      if (line.startsWith(QUOTA_HEAD)) return complete ? "terminal" : "hold";
       // An invalid-output banner means the turn produced nothing usable, so it
       // is terminal evidence; a stream interruption invites a continuation.
       if (complete && line.trimEnd() === INVALID_LINE) return "terminal";
@@ -254,7 +256,7 @@ export class AgentNoticeFilter {
       if (API_FULL.test(line) || EXHAUSTED_FULL.test(line) || AGENT_RETRY_NOTICE.test(line)) return "api";
       if (!complete) {
         if (couldBecome(line, INTERRUPT_LINE) || couldBecome(line, INVALID_LINE)) return "hold";
-        if (API_HEAD.startsWith(line) || EXHAUSTED_HEAD.startsWith(line)) return "hold";
+        if (API_HEAD.startsWith(line) || EXHAUSTED_HEAD.startsWith(line) || QUOTA_HEAD.startsWith(line)) return "hold";
         if (line.startsWith(API_HEAD) && line.length <= API_HEAD.length + 16 && API_PARTIAL.test(line.slice(API_HEAD.length))) return "hold";
         if (line.startsWith(EXHAUSTED_HEAD) && line.length <= EXHAUSTED_HEAD.length + 16 && API_PARTIAL.test(line.slice(EXHAUSTED_HEAD.length))) return "hold";
       }

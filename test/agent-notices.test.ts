@@ -105,6 +105,22 @@ test("holds a partial 429 banner and resolves it with the detail captured", () =
   assert.equal(filter.captured("s").refusedDetail, "⚠ RESOURCE_EXHAUSTED (code 429): Quota resource has been exhausted.");
 });
 
+test("drops agy's individual quota banner as terminal evidence, also split across chunks", () => {
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h20m34s.";
+  const whole = new AgentNoticeFilter();
+  assert.equal(whole.accept("s", `\n${banner}\n`), "\n");
+  assert.equal(whole.captured("s").terminal, banner);
+  const split = new AgentNoticeFilter();
+  assert.equal(split.accept("s", "\n⚠ Indiv"), undefined);
+  assert.equal(split.accept("s", "idual quota reached. Please upgrade your subscription"), undefined);
+  assert.equal(split.accept("s", " to increase your limits. Resets in 3h20m34s.\n"), "\n");
+  assert.equal(split.captured("s").terminal, banner);
+  const refused = new AgentNoticeFilter();
+  const detail = "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h36m21s.";
+  assert.equal(refused.accept("s", `${detail}\n`), undefined);
+  assert.equal(refused.captured("s").refusedDetail, detail);
+});
+
 test("keeps an interruption a notice but captures invalid output as terminal", () => {
   const filter = new AgentNoticeFilter();
   assert.equal(filter.accept("s", "⚠ The stream was interrupted. Please continue the task you were working on.\n"), undefined);

@@ -149,6 +149,18 @@ test("a quota notice after a decided batch leaves the relay obligation open", as
   }
 });
 
+test("agy's individual quota banner fails the turn as quota with a reset OMP can read", async () => {
+  const f = fixture();
+  try {
+    f.actions.push("quota-notice");
+    f.setCapture({ terminal: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h20m34s." });
+    const failed = await f.run([user("ASK")]);
+    assert.match(failed.error ?? "", /^Antigravity quota exceeded for gemini-3\.8-flash\. Resets in 3h20m3\ds \(\d{4}-\d{2}-\d{2}T[\d:.]+Z\)\./);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a completed turn commits the decided batch", async () => {
   const f = fixture();
   try {

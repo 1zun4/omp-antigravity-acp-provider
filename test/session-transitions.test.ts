@@ -61,6 +61,7 @@ async function fixture(maxIdleEntries = 2) {
         async initialize() { return { protocolVersion: 1, agentCapabilities: {
           loadSession: true, sessionCapabilities: { resume: {} }, promptCapabilities: { embeddedContext: true, image: true } } }; },
         getSessionState() { return sessions.get(connection.id); },
+        consumeNoticeCapture() { const capture = connection.capture; connection.capture = undefined; return capture; },
         async newSession() {
           connection.id = randomUUID();
           const state = { modes: { currentModeId: "yolo", availableModes: ["yolo", "default"].map(id => ({ id, name: id })) },
@@ -135,6 +136,10 @@ async function fixture(maxIdleEntries = 2) {
               void runtime.requestPiTool(binding, { id: "quota-parked-tool", name: "read", arguments: {} }).then((result: any) => {
                 connection.quotaToolResult = result;
               });
+            }
+            if (action === "seed-individual-quota") {
+              connection.capture = { terminal: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h33m56s." };
+              return { stopReason: "end_turn" };
             }
             const directQuota = action && ["quota-reset", "seed-quota-reply", "tools-quota", "preamble-quota"].includes(action);
             const finalSeedQuota = action === "seed-quota-reset" && !payload(request).includes("Historical context chunk (seed step)");
@@ -803,6 +808,24 @@ test("quota during a hidden seed stops replay immediately and leaves a retryable
 
     await f.turn("early-seed-quota", messages);
     assert.ok(f.connections[0].prompts.length >= 3, "the explicit retry can replay independent seed steps before its final prompt");
+  } finally { await f.close(); }
+});
+
+test("agy's individual quota banner during a hidden seed fails as quota with its reset, not as a missing acknowledgement", async () => {
+  const f = await fixture();
+  try {
+    f.actions.push("seed-individual-quota");
+    const messages = [
+      user("INDIVIDUAL_QUOTA_1_" + "a".repeat(75_000)),
+      { role: "assistant", content: [{ type: "text", text: "INDIVIDUAL_QUOTA_2_" + "b".repeat(75_000) }] },
+      user("INDIVIDUAL_QUOTA_3_" + "c".repeat(75_000)),
+    ];
+    await assert.rejects(f.turn("seed-individual-quota", messages), error => {
+      assert.match(String(error), /Antigravity quota exceeded for gemini-3\.8-flash\. Resets in 3h3[34]m\d+s \(/);
+      assert.doesNotMatch(String(error), /Compact OMP history/);
+      return true;
+    });
+    assert.equal(f.connections[0].prompts.length, 1, "no later seed or current request may be sent after quota exhaustion");
   } finally { await f.close(); }
 });
 

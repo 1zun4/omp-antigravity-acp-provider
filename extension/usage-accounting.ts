@@ -53,6 +53,9 @@ const QUOTA_NOTICE_PREFIX = "Usage Limit Reached\n\nYou have reached your curren
 const QUOTA_NOTICE_RESET = /^ Your limit will reset (.+)\.$/u;
 const QUOTA_RELATIVE_RESET = /^in ((?:\d+ (?:day|hour|minute|second)s?(?:, )?)+)$/u;
 const QUOTA_ABSOLUTE_RESET = new RegExp(`^on (${MONTHS.join("|")}) (\\d{1,2}), (\\d{4}) (\\d{2}):(\\d{2}) UTC$`, "u");
+const QUOTA_REFUSAL = /^⚠ (?:RESOURCE_EXHAUSTED \(code 429\): )?Individual quota reached\.(.*)$/u;
+const QUOTA_REFUSAL_RESET = /\bResets in ((?:\d+[dhms])+)\b/u;
+const SHORT_UNIT_MS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000 };
 
 function quotaResetDate(month: string, day: string, year: string, hours: string, minutes: string): Date | undefined {
   const monthIndex = MONTHS.indexOf(month);
@@ -199,4 +202,23 @@ export function quotaExhaustion(text: string, now = Date.now()): { resetAt?: str
   // The exact official notice remains quota exhaustion even when its reset
   // wording is new; never invent a timestamp or treat it as assistant output.
   return {};
+}
+
+export function quotaRefusal(capture: { terminal?: string; refusedDetail?: string } | undefined, now = Date.now()): { resetAt?: string } | undefined {
+  for (const line of [capture?.terminal, capture?.refusedDetail]) {
+    const rest = line === undefined ? undefined : QUOTA_REFUSAL.exec(line.trim())?.[1];
+    if (rest === undefined) continue;
+    const reset = QUOTA_REFUSAL_RESET.exec(rest)?.[1];
+    if (!reset) return {};
+    let ms = 0;
+    for (const [, count, unit] of reset.matchAll(/(\d+)([dhms])/gu)) ms += Number(count) * SHORT_UNIT_MS[unit!]!;
+    const resetAt = new Date(now + ms);
+    return Number.isFinite(resetAt.getTime()) ? { resetAt: resetAt.toISOString() } : {};
+  }
+  return undefined;
+}
+
+export function formatResetIn(ms: number): string {
+  const seconds = Math.ceil(ms / 1000);
+  return `${Math.floor(seconds / 3600)}h${Math.floor(seconds / 60) % 60}m${seconds % 60}s`;
 }

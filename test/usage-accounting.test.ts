@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseCliUsageQuota, parseSessionUsage, parseUsageQuota, quotaExhaustion, usageDelta } from "../extension/usage-accounting.ts";
+import { formatResetIn, parseCliUsageQuota, parseSessionUsage, parseUsageQuota, quotaExhaustion, quotaRefusal, usageDelta } from "../extension/usage-accounting.ts";
 
 test("official cumulative counts include thinking in output without inventing cache hits", () => {
   const usage = parseSessionUsage("### Session Usage\n- **Session total:** 12,163 tokens (prompt: 11,869, completion: 109, thinking: 185)")!;
@@ -157,4 +157,17 @@ test("quota exhaustion accepts relative and absolute reset times only on the off
     "an unrepresentable reset period remains a quota error without a fabricated timestamp");
   assert.equal(quotaExhaustion("Usage Limit Reached\n\nUnrelated text"), undefined);
   assert.equal(quotaExhaustion("A quoted notice follows\nUsage Limit Reached\n\nYou have reached your current quota for this period."), undefined);
+});
+
+test("agy's individual quota banner is quota exhaustion with its relative reset", () => {
+  const now = Date.UTC(2026, 11, 6, 4, 26, 42);
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h33m56s.";
+  assert.deepEqual(quotaRefusal({ terminal: banner }, now), { resetAt: "2026-12-06T08:00:38.000Z" });
+  assert.deepEqual(quotaRefusal({ refusedDetail: `⚠ RESOURCE_EXHAUSTED (code 429): ${banner.slice(2)}` }, now), { resetAt: "2026-12-06T08:00:38.000Z" });
+  assert.deepEqual(quotaRefusal({ terminal: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits." }, now), {});
+  assert.equal(quotaRefusal({ terminal: "⚠ Agent execution terminated due to error." }, now), undefined);
+  assert.equal(quotaRefusal({ refusedDetail: "⚠ RESOURCE_EXHAUSTED (code 429): Quota resource has been exhausted." }, now), undefined);
+  assert.equal(quotaRefusal(undefined, now), undefined);
+  assert.equal(formatResetIn(12_836_000), "3h33m56s");
+  assert.equal(formatResetIn(30 * 3_600_000 + 999), "30h0m1s");
 });
